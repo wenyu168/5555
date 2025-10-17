@@ -1,0 +1,529 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>五子棋遊戲</title>
+    <!-- 引入 Tone.js 用於音效 -->
+    <script src="https://unpkg.com/tone@14.8.49/build/Tone.js"></script>
+    <style>
+        /* 全局樣式 */
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #1a1a2e; /* 深藍色背景 */
+            color: #e0e0e0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            margin: 0;
+            padding: 20px;
+        }
+
+        /* 遊戲容器 */
+        .game-container {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            background-color: #272c47; /* 略淺的容器背景 */
+            padding: 20px;
+            border-radius: 16px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+            max-width: 90%;
+        }
+
+        /* 遊戲標題 */
+        h1 {
+            color: #8c8cff; /* 亮紫色 */
+            margin-bottom: 15px;
+            font-size: 1.8rem;
+        }
+
+        /* 狀態顯示區 */
+        .status-panel {
+            margin: 15px 0;
+            font-size: 1.2rem;
+            font-weight: bold;
+            text-align: center;
+            min-height: 30px; /* 確保高度穩定 */
+        }
+        
+        /* 棋盤畫布 */
+        #gobangCanvas {
+            border: 5px solid #5a5a7a;
+            border-radius: 8px;
+            cursor: pointer;
+            touch-action: none; /* 防止移動端滾動 */
+            background-color: #c99c64; /* 木紋色棋盤背景 */
+        }
+
+        /* 按鈕樣式 */
+        button {
+            background-color: #ff6b6b; /* 紅色系按鈕 */
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            margin-top: 20px;
+            border-radius: 10px;
+            cursor: pointer;
+            font-size: 1rem;
+            font-weight: bold;
+            transition: background-color 0.3s ease, transform 0.1s ease;
+            box-shadow: 0 4px #c44d4d;
+        }
+
+        button:hover {
+            background-color: #ff4747;
+        }
+
+        button:active {
+            background-color: #c44d4d;
+            box-shadow: 0 0 #c44d4d;
+            transform: translateY(4px);
+        }
+
+        /* 響應式設計 */
+        @media (max-width: 650px) {
+            #gobangCanvas {
+                width: 90vw;
+                height: 90vw;
+                max-width: 580px;
+                max-height: 580px;
+            }
+            .game-container {
+                padding: 15px;
+            }
+            h1 {
+                font-size: 1.5rem;
+            }
+            .status-panel {
+                font-size: 1rem;
+            }
+        }
+    </style>
+</head>
+<body>
+
+<div class="game-container">
+    <h1>五子棋 (Gomoku)</h1>
+    
+    <div id="status" class="status-panel">
+        黑子 (Black) 先手
+    </div>
+    
+    <canvas id="gobangCanvas"></canvas>
+    
+    <button id="resetButton">重新開始</button>
+</div>
+
+<script>
+    // 遊戲配置
+    const BOARD_SIZE = 15; // 棋盤大小 (15x15)
+    const CANVAS_SIZE = 600;
+    const MARGIN = 30; // 邊緣留白
+    const CELL_SIZE = (CANVAS_SIZE - 2 * MARGIN) / (BOARD_SIZE - 1); // 每個格子的寬度
+    const STONE_RADIUS = CELL_SIZE * 0.45; // 棋子半徑
+
+    // 遊戲狀態變數
+    let board = []; // 0:空, 1:黑子, -1:白子
+    let currentPlayer = 1; // 1:黑子, -1:白子
+    let isGameOver = false;
+
+    // DOM 元素
+    const canvas = document.getElementById('gobangCanvas');
+    const ctx = canvas.getContext('2d');
+    const statusDiv = document.getElementById('status');
+    const resetButton = document.getElementById('resetButton');
+
+    // 初始化畫布大小
+    canvas.width = CANVAS_SIZE;
+    canvas.height = CANVAS_SIZE;
+
+    // 音效合成器 (Tone.js)
+    let synth = null;
+    let alertSynth = null; // 新增：聽牌警示音效的合成器
+
+    try {
+        // 放置棋子的音效
+        synth = new Tone.Synth({
+            oscillator: { type: "sine" },
+            envelope: {
+                attack: 0.005,
+                decay: 0.1,
+                sustain: 0,
+                release: 0.01,
+            },
+        }).toDestination();
+        
+        // 聽牌警示音效：使用 MembraneSynth 模擬一個快速的「叮」聲
+        alertSynth = new Tone.MembraneSynth({
+            pitchDecay: 0.05,
+            octaves: 1,
+            envelope: {
+                attack: 0.001,
+                decay: 0.3,
+                sustain: 0,
+                release: 0.05
+            },
+            volume: -10 // 降低音量，使其更像背景提示
+        }).toDestination();
+
+    } catch (e) {
+        console.error("Tone.js 初始化失敗:", e);
+    }
+
+    /**
+     * 初始化遊戲板狀態和變數
+     */
+    function initializeGame() {
+        board = Array.from({ length: BOARD_SIZE }, () => Array(BOARD_SIZE).fill(0));
+        currentPlayer = 1; // 黑子先手
+        isGameOver = false;
+        
+        if (ctx) {
+            drawBoard();
+            updateStatus("黑子 (Black) 先手");
+        }
+    }
+
+    /**
+     * 播放放置棋子的音效
+     */
+    function makeSound() {
+        // 處理移動端音訊上下文未啟動問題 (點擊後啟動)
+        if (synth && Tone.context.state !== 'running') {
+            document.documentElement.addEventListener('click', () => {
+                if (Tone.context.state !== 'running') {
+                    Tone.start();
+                }
+            }, { once: true });
+        }
+        if (synth) {
+            const now = Tone.now();
+            // 根據當前玩家使用不同的音高
+            const note = currentPlayer === 1 ? "C4" : "D4";
+            synth.triggerAttackRelease(note, "8n", now);
+        }
+    }
+    
+    /**
+     * 播放聽牌警示音效
+     */
+    function playAlertSound() {
+        // 只有當音訊上下文運行時才播放
+        if (alertSynth && Tone.context.state === 'running') {
+            alertSynth.triggerAttackRelease("G5", "16n");
+        }
+    }
+
+    /**
+     * 繪製棋盤線和背景
+     */
+    function drawBoard() {
+        if (!ctx) return;
+        
+        // I. 繪製棋盤背景和線條
+        ctx.fillStyle = '#c99c64'; // 木紋色
+        ctx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+
+        // 繪製邊框
+        ctx.strokeStyle = '#5a5a7a';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(MARGIN - 1, MARGIN - 1, CANVAS_SIZE - 2 * (MARGIN - 1), CANVAS_SIZE - 2 * (MARGIN - 1));
+
+        // 繪製棋盤線
+        ctx.strokeStyle = '#333333';
+        ctx.lineWidth = 1;
+        for (let i = 0; i < BOARD_SIZE; i++) {
+            const coord = MARGIN + i * CELL_SIZE;
+
+            // 橫線
+            ctx.beginPath();
+            ctx.moveTo(MARGIN, coord);
+            ctx.lineTo(CANVAS_SIZE - MARGIN, coord);
+            ctx.stroke();
+
+            // 縱線
+            ctx.beginPath();
+            ctx.moveTo(coord, MARGIN);
+            ctx.lineTo(coord, CANVAS_SIZE - MARGIN);
+            ctx.stroke();
+        }
+
+        // 繪製天元和星位 (九個點)
+        const starPoints = [
+            [3, 3], [11, 3], [3, 11], [11, 11], // 四個角
+            [7, 7], // 天元
+            [7, 3], [3, 7], [11, 7], [7, 11] // 邊緣中間
+        ];
+        
+        ctx.fillStyle = '#333333';
+        starPoints.forEach(([r, c]) => {
+            const x = MARGIN + c * CELL_SIZE;
+            const y = MARGIN + r * CELL_SIZE;
+            ctx.beginPath();
+            ctx.arc(x, y, 4, 0, Math.PI * 2);
+            ctx.fill();
+        });
+        
+        // II. 繪製所有已放置的棋子
+        drawStones();
+        
+        // III. 高亮顯示立即獲勝的點 (聽牌功能)
+        highlightWinningMoves();
+    }
+
+    /**
+     * 檢查並高亮顯示當前玩家所有立即獲勝的落子點 (聽牌功能)
+     */
+    function highlightWinningMoves() {
+        if (isGameOver) return;
+        
+        const player = currentPlayer;
+        const highlightColor = player === 1 ? 'rgba(255, 255, 0, 0.6)' : 'rgba(0, 191, 255, 0.6)'; 
+        let hasWinningMove = false; // 追蹤是否找到聽牌點
+        
+        ctx.save();
+        ctx.fillStyle = highlightColor;
+        ctx.strokeStyle = highlightColor;
+        ctx.lineWidth = 3;
+
+        for (let r = 0; r < BOARD_SIZE; r++) {
+            for (let c = 0; c < BOARD_SIZE; c++) {
+                if (board[r][c] === 0) {
+                    // 1. 模擬落子
+                    board[r][c] = player;
+                    
+                    // 2. 檢查是否立即獲勝
+                    if (checkWin(r, c)) {
+                        hasWinningMove = true; // 找到聽牌點
+                        
+                        const x = MARGIN + c * CELL_SIZE;
+                        const y = MARGIN + r * CELL_SIZE;
+
+                        // 3. 繪製高亮標記（光環與中心點）
+                        // 繪製光環
+                        ctx.beginPath();
+                        ctx.arc(x, y, STONE_RADIUS * 0.75, 0, Math.PI * 2);
+                        ctx.stroke();
+                        
+                        // 繪製中心點
+                        ctx.beginPath();
+                        ctx.arc(x, y, STONE_RADIUS * 0.2, 0, Math.PI * 2);
+                        ctx.fill();
+                    }
+                    
+                    // 4. 恢復棋盤狀態
+                    board[r][c] = 0; 
+                }
+            }
+        }
+        ctx.restore();
+        
+        // 5. 如果找到聽牌點，播放音效
+        if (hasWinningMove) {
+             playAlertSound();
+        }
+    }
+
+    /**
+     * 繪製棋盤上的所有棋子
+     */
+    function drawStones() {
+        for (let r = 0; r < BOARD_SIZE; r++) {
+            for (let c = 0; c < BOARD_SIZE; c++) {
+                if (board[r][c] !== 0) {
+                    drawStone(r, c, board[r][c]);
+                }
+            }
+        }
+    }
+
+    /**
+     * 在指定位置繪製單個棋子
+     * @param {number} r 行索引 (0-14)
+     * @param {number} c 列索引 (0-14)
+     * @param {number} player 1 (黑) 或 -1 (白)
+     */
+    function drawStone(r, c, player) {
+        if (!ctx) return;
+        
+        const x = MARGIN + c * CELL_SIZE;
+        const y = MARGIN + r * CELL_SIZE;
+        const color = player === 1 ? 'black' : 'white';
+        const shadowColor = player === 1 ? 'rgba(255, 255, 255, 0.4)' : 'rgba(0, 0, 0, 0.4)';
+
+        ctx.beginPath();
+        ctx.arc(x, y, STONE_RADIUS, 0, Math.PI * 2);
+        
+        // 繪製漸變色 (讓棋子看起來更立體)
+        const gradient = ctx.createRadialGradient(
+            x - STONE_RADIUS * 0.3, y - STONE_RADIUS * 0.3, 1,
+            x, y, STONE_RADIUS * 1.5
+        );
+        if (player === 1) {
+            gradient.addColorStop(0, '#555555'); // 亮點
+            gradient.addColorStop(1, 'black');
+        } else {
+            gradient.addColorStop(0, '#ffffff');
+            gradient.addColorStop(1, '#a0a0a0'); // 陰影
+        }
+        
+        ctx.fillStyle = gradient;
+        
+        // 陰影效果
+        ctx.shadowColor = shadowColor;
+        ctx.shadowBlur = 5;
+        ctx.shadowOffsetX = 1;
+        ctx.shadowOffsetY = 1;
+
+        ctx.fill();
+
+        // 重置陰影，避免影響後續繪製
+        ctx.shadowColor = 'transparent';
+        ctx.shadowBlur = 0;
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = 0;
+    }
+
+    /**
+     * 更新遊戲狀態文本
+     * @param {string} message 要顯示的訊息
+     */
+    function updateStatus(message) {
+        if (statusDiv) {
+            statusDiv.textContent = message;
+        }
+    }
+
+    /**
+     * 檢查以 (r, c) 為中心的線上是否有五個連子
+     * @param {number} r 放置棋子的行索引
+     * @param {number} c 放置棋子的列索引
+     * @returns {boolean} 是否獲勝
+     */
+    function checkWin(r, c) {
+        const player = board[r][c];
+
+        // 檢查方向：水平(0,1), 垂直(1,0), 對角線(1,1), 反對角線(1,-1)
+        const directions = [
+            [0, 1],
+            [1, 0],
+            [1, 1],
+            [1, -1]
+        ];
+
+        for (const [dr, dc] of directions) {
+            let count = 1; // 已經放置的棋子計數
+
+            // 1. 檢查正方向
+            for (let k = 1; k < 5; k++) {
+                const nr = r + k * dr;
+                const nc = c + k * dc;
+                if (nr >= 0 && nr < BOARD_SIZE && nc >= 0 && nc < BOARD_SIZE && board[nr][nc] === player) {
+                    count++;
+                } else {
+                    break;
+                }
+            }
+
+            // 2. 檢查反方向
+            for (let k = 1; k < 5; k++) {
+                const nr = r - k * dr;
+                const nc = c - k * dc;
+                if (nr >= 0 && nr < BOARD_SIZE && nc >= 0 && nc < BOARD_SIZE && board[nr][nc] === player) {
+                    count++;
+                } else {
+                    break;
+                }
+            }
+
+            if (count >= 5) {
+                return true;
+            }
+        }
+        return false;
+    }
+    
+    /**
+     * 處理棋盤點擊事件
+     * @param {MouseEvent|TouchEvent} event 
+     */
+    function handleBoardClick(event) {
+        if (isGameOver) return;
+
+        // 獲取點擊在畫布上的相對座標
+        const rect = canvas.getBoundingClientRect();
+        let clientX, clientY;
+
+        if (event.touches) {
+            // 處理觸摸事件
+            clientX = event.touches[0].clientX;
+            clientY = event.touches[0].clientY;
+            event.preventDefault(); // 防止觸摸導致滾動
+        } else {
+            // 處理滑鼠事件
+            clientX = event.clientX;
+            clientY = event.clientY;
+        }
+
+        const x = clientX - rect.left;
+        const y = clientY - rect.top;
+        
+        // 將座標轉換為格子索引 (r, c)
+        // 座標 - 邊界 -> 轉換為格子間隔數 -> 四捨五入到最近的格子點
+        const c_float = (x - MARGIN) / CELL_SIZE;
+        const r_float = (y - MARGIN) / CELL_SIZE;
+        
+        // 四捨五入到最近的整數索引
+        const c = Math.round(c_float);
+        const r = Math.round(r_float);
+
+        // 檢查是否在棋盤邊界內
+        if (r < 0 || r >= BOARD_SIZE || c < 0 || c >= BOARD_SIZE) {
+            return;
+        }
+
+        // 檢查該位置是否已經有棋子
+        if (board[r][c] === 0) {
+            // 放置棋子
+            board[r][c] = currentPlayer;
+            drawBoard(); // 重繪棋盤和所有棋子
+            makeSound(); // 播放落子音效
+
+            // 檢查是否獲勝
+            if (checkWin(r, c)) {
+                isGameOver = true;
+                const winner = currentPlayer === 1 ? "黑子 (Black)" : "白子 (White)";
+                updateStatus(`${winner} 獲勝！遊戲結束。`);
+            } else {
+                // 切換玩家
+                currentPlayer *= -1;
+                const nextPlayer = currentPlayer === 1 ? "黑子 (Black)" : "白子 (White)";
+                updateStatus(`輪到 ${nextPlayer} 落子`);
+            }
+        } else {
+            // console.log("該位置已有棋子");
+        }
+    }
+    
+    // ======================== 事件監聽器和初始化 ========================
+
+    // 支援滑鼠點擊和觸摸事件
+    canvas.addEventListener('click', handleBoardClick);
+    canvas.addEventListener('touchend', handleBoardClick);
+
+    // 重新開始按鈕事件
+    resetButton.addEventListener('click', initializeGame);
+
+    // 窗口加載完成後初始化遊戲
+    window.onload = function () {
+        // 確保在所有 DOM 元素和 Tone.js 準備好後再初始化
+        initializeGame();
+    }
+    
+</script>
+
+</body>
+</html>
